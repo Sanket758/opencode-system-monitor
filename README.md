@@ -1,20 +1,43 @@
 # opencode-system-monitor
 
-A Linux system monitor that lives in the [OpenCode](https://opencode.ai) TUI sidebar.
+A Linux system monitor with per-CPU meters in the OpenCode and Kilo terminal sidebars.
 
 ```
 System
-CPU ▁▁▂▁▂▂▁▁▂▁  16% 78°C
-MEM ██████░░░░  55% 8.4/15.3G
-NET ↓1.9K/s ↑720B/s
-GPU   0% 71°C
+CPU ▾ ▁▂▁▁▁▁▁▁▁▁   3%
+ 0 ░░░░░░░  1%  8 █░░░░░░  8%
+ 1 █░░░░░░ 11%  9 ░░░░░░░  2%
+ 2 ░░░░░░░  0% 10 ░░░░░░░  5%
+ 3 ░░░░░░░  1% 11 ░░░░░░░  4%
+ 4 ░░░░░░░  4% 12 ░░░░░░░  4%
+ 5 ░░░░░░░  0% 13 ░░░░░░░  1%
+ 6 ░░░░░░░  7% 14 ░░░░░░░  4%
+ 7 ░░░░░░░  2% 15 ░░░░░░░  0%
+MEM ██░░░░░░░░  23% 3.6/15.3G
+NET ↓85K/s ↑4.4K/s
 ```
 
-It sits below the built-in sidebar sections (Context, MCP, Todo) and refreshes once a second.
-Everything is coloured with the active OpenCode theme, so it follows whatever palette you use —
-values turn yellow at 60% and red at 85%.
+Click **CPU** to hide or show the logical CPUs. Each meter refreshes once a second.
+Green shows user time, the theme's error color shows kernel time (including interrupts),
+blue shows nice time and the warning color shows stolen time. Shading indicates idle time
+and I/O wait. Under WSL the numbers describe the Linux VM, not the Windows host.
 
-## Install
+## Install for Kilo
+
+Clone the repository outside the plugin discovery directory:
+
+```bash
+git clone https://github.com/Sanket758/opencode-system-monitor.git ~/opencode-system-monitor
+```
+
+Add the absolute path to `kilo.tsx` to the `plugin` list in `~/.config/kilo/tui.json`.
+Replace `/home/user` with your home directory and restart Kilo. Open a session with the sidebar visible.
+
+```json
+{ "plugin": ["file:///home/user/opencode-system-monitor/kilo.tsx"] }
+```
+
+## Install for OpenCode
 
 ```bash
 git clone --depth 1 https://github.com/Sanket758/opencode-system-monitor.git ~/.config/opencode/plugins/system-monitor
@@ -69,7 +92,8 @@ Percentage and absolute figure always share that denominator.
 | --- | --- |
 | `index.ts` | Server entry — required by the plugin shape, does nothing |
 | `monitor.ts` | Sampling and formatting, no UI code |
-| `tui.tsx` | The sidebar widget and its slot registration |
+| `widget.tsx` | Shared sidebar display and CPU toggle |
+| `tui.tsx`, `kilo.tsx` | OpenCode and Kilo slot registration, respectively |
 
 `tui.tsx` carries a `/** @jsxImportSource @opentui/solid */` pragma. Without it the JSX compiles
 against React, which OpenCode does not ship, and the plugin fails with

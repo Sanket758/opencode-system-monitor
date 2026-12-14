@@ -9,6 +9,7 @@ export type Gpu = {
 export type Snapshot = {
   ready: boolean
   cpu: number
+  cpus: CpuMeter[]
   cpuSpark: string
   cpuTemp: number | null
   mem: number
@@ -23,20 +24,68 @@ export type Snapshot = {
 const BLOCKS = "▁▂▃▄▅▆▇█"
 export const BARS = 10
 
-type CpuTick = { idle: number; total: number }
+type CpuTick = { user: number; nice: number; kernel: number; idle: number; steal: number }
+export type CpuMeter = CpuTick & { id: string; usage: number }
 type NetTick = { rx: number; tx: number }
 
-function readCpuTick(): CpuTick | null {
+export function parseCpu(text: string) {
+  const ticks = new Map<string, CpuTick>()
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("cpu")) break
+    const [name, ...fields] = line.trim().split(/\s+/)
+    // guest and guest_nice are already included in user and nice.
+    const counters = fields.slice(0, 8).map(Number)
+    if (!/^cpu\d*$/.test(name) || counters.length < 4 || counters.some(n => !Number.isFinite(n))) continue
+    const [user, nice, system, idle, wait = 0, irq = 0, softirq = 0, steal = 0] = counters
+    ticks.set(name, { user, nice, kernel: system + irq + softirq, idle: idle + wait, steal })
+  }
+  return ticks
+}
+
+export function cpuUsage(prev: Map<string, CpuTick>, now: Map<string, CpuTick>) {
+  let cpu = 0
+  const cpus: CpuMeter[] = []
+  for (const [name, current] of now) {
+    const last = prev.get(name)
+    if (!last) continue
+    const user = current.user - last.user
+    const nice = current.nice - last.nice
+    const kernel = current.kernel - last.kernel
+    const steal = current.steal - last.steal
+    const idle = Math.max(0, current.idle - last.idle)
+    if (Math.min(user, nice, kernel, steal) < 0) continue
+    const busy = user + nice + kernel + steal
+    const total = busy + idle
+    const usage = total ? 100 * busy / total : 0
+    if (name === "cpu") cpu = usage
+    else cpus.push({ id: name.slice(3), usage, user, nice, kernel, steal, idle })
+  }
+  return { cpu, cpus }
+}
+
+export function segments(meter: CpuMeter, width: number) {
+  const { user, nice, kernel, steal, idle } = meter
+  const total = user + nice + kernel + steal + idle
+  // Round cumulative boundaries so the segments always fit the bar.
+  const end = (ticks: number) => total ? Math.round(width * ticks / total) : 0
+  const a = end(user)
+  const b = end(user + kernel)
+  const c = end(user + kernel + nice)
+  const d = end(user + kernel + nice + steal)
+  return {
+    user: "█".repeat(a),
+    kernel: "█".repeat(b - a),
+    nice: "█".repeat(c - b),
+    steal: "█".repeat(d - c),
+    idle: "░".repeat(width - d),
+  }
+}
+
+function readCpuTick() {
   try {
-    const line = readFileSync("/proc/stat", "utf8").split("\n")[0]
-    if (!line?.startsWith("cpu")) return null
-    const parts = line.trim().split(/\s+/).slice(1).map(Number)
-    if (parts.length < 4 || parts.some((n) => !Number.isFinite(n))) return null
-    const idle = parts[3] + (parts[4] ?? 0)
-    const total = parts.reduce((sum, n) => sum + n, 0)
-    return { idle, total }
+    return parseCpu(readFileSync("/proc/stat", "utf8"))
   } catch {
-    return null
+    return new Map<string, CpuTick>()
   }
 }
 
@@ -176,12 +225,7 @@ export function monitor(input: {
 
   const tick = () => {
     const cpuNow = readCpuTick()
-    let cpu = 0
-    if (cpuPrev && cpuNow) {
-      const idle = cpuNow.idle - cpuPrev.idle
-      const total = cpuNow.total - cpuPrev.total
-      if (total > 0) cpu = (1 - idle / total) * 100
-    }
+    const { cpu, cpus } = cpuUsage(cpuPrev, cpuNow)
     cpuPrev = cpuNow
 
     history.push(cpu)
@@ -204,6 +248,7 @@ export function monitor(input: {
     input.onUpdate({
       ready: true,
       cpu,
+      cpus,
       cpuSpark: sparkline(history),
       cpuTemp: readTemp(tempPath),
       mem: memory ? (memory.used / memory.total) * 100 : 0,
